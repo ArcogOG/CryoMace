@@ -23,24 +23,18 @@ public final class CryoMacePlugin extends JavaPlugin {
     public static final NamespacedKey MACE_KEY = new NamespacedKey("cryomace", "is_cryo_mace");
     private static final String GLOW_TEAM_NAME = "CryoMaceAquaGlow";
 
-    // Configurable cooldowns in milliseconds (default 30 seconds = 30000ms)
     private long snowstormCooldownMs = 30_000L;
     private long freezeAbilityCooldownMs = 30_000L;
 
-    // Ability 1 (Snowstorm Aura): active until timestamp (ms), and cooldown until timestamp (ms)
     private final Map<UUID, Long> activeSnowstorms = new ConcurrentHashMap<>();
     private final Map<UUID, Long> snowstormCooldowns = new ConcurrentHashMap<>();
-
-    // Ability 2 (30s Cyan Glow Freeze Window): active until timestamp (ms), and cooldown until timestamp (ms)
     private final Map<UUID, Long> activeFreezeBuff = new ConcurrentHashMap<>();
     private final Map<UUID, Long> freezeAbilityCooldowns = new ConcurrentHashMap<>();
-
-    // Frozen victims -> timestamp (ms) when 2.5s freeze expires
     private final Map<UUID, Long> frozenPlayers = new ConcurrentHashMap<>();
 
     @Override
     public void onEnable() {
-        saveDefaultConfig();
+        // Safely load config values without requiring an embedded config.yml resource
         snowstormCooldownMs = getConfig().getLong("snowstorm-cooldown-ms", 30_000L);
         freezeAbilityCooldownMs = getConfig().getLong("freeze-ability-cooldown-ms", 30_000L);
 
@@ -55,18 +49,15 @@ public final class CryoMacePlugin extends JavaPlugin {
 
         Bukkit.getPluginManager().registerEvents(new CryoMaceListener(this), this);
 
-        // 1-tick loop for Snowstorm Aura, 30s Glow expiration, ActionBar status, and 2.5s victim freeze cleanup
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             long now = System.currentTimeMillis();
 
-            // 1. Tick active Snowstorms (15s duration, 6-block radius)
             Iterator<Map.Entry<UUID, Long>> stormIt = activeSnowstorms.entrySet().iterator();
             while (stormIt.hasNext()) {
                 Map.Entry<UUID, Long> entry = stormIt.next();
                 Player caster = Bukkit.getPlayer(entry.getKey());
                 if (caster == null || !caster.isOnline() || caster.isDead() || now >= entry.getValue()) {
                     stormIt.remove();
-                    // Start cooldown AFTER the 15s ability ends
                     snowstormCooldowns.put(entry.getKey(), now + snowstormCooldownMs);
                     if (caster != null && caster.isOnline()) {
                         caster.sendActionBar(Component.text("❄ Snowstorm ended! Cooldown started.", NamedTextColor.GRAY));
@@ -76,7 +67,6 @@ public final class CryoMacePlugin extends JavaPlugin {
                 tickSnowstormAura(caster);
             }
 
-            // 2. Tick active 30s Freeze Buff (Cyan Glow)
             Iterator<Map.Entry<UUID, Long>> buffIt = activeFreezeBuff.entrySet().iterator();
             while (buffIt.hasNext()) {
                 Map.Entry<UUID, Long> entry = buffIt.next();
@@ -87,12 +77,10 @@ public final class CryoMacePlugin extends JavaPlugin {
                         removeCyanGlow(caster);
                         caster.sendActionBar(Component.text("❄ Absolute Freeze window expired! Cooldown started.", NamedTextColor.GRAY));
                     }
-                    // Start cooldown after the 30s window ends
                     freezeAbilityCooldowns.put(entry.getKey(), now + freezeAbilityCooldownMs);
                 }
             }
 
-            // 3. Cleanup expired 2.5s victim freezes
             frozenPlayers.entrySet().removeIf(e -> now >= e.getValue());
         }, 1L, 1L);
     }
@@ -125,16 +113,25 @@ public final class CryoMacePlugin extends JavaPlugin {
                             .append(Component.text("Absolute Freeze Smash (30s window)", NamedTextColor.WHITE))
                             .decoration(TextDecoration.ITALIC, false)
             ));
-            meta.addEnchant(Enchantment.DENSITY, 5, true);
-            meta.addEnchant(Enchantment.BREACH, 4, true);
-            meta.addEnchant(Enchantment.MENDING, 1, true);
-            meta.addEnchant(Enchantment.WIND_BURST, 1, true);
+
+            applySafeEnchant(meta, "density", 5);
+            applySafeEnchant(meta, "breach", 4);
+            applySafeEnchant(meta, "mending", 1);
+            applySafeEnchant(meta, "wind_burst", 1);
+
             meta.setUnbreakable(true);
             meta.addItemFlags(ItemFlag.HIDE_UNBREAKABLE);
             meta.getPersistentDataContainer().set(MACE_KEY, PersistentDataType.BYTE, (byte) 1);
             mace.setItemMeta(meta);
         }
         return mace;
+    }
+
+    private void applySafeEnchant(ItemMeta meta, String key, int level) {
+        Enchantment ench = Registry.ENCHANTMENT.get(NamespacedKey.minecraft(key));
+        if (ench != null) {
+            meta.addEnchant(ench, level, true);
+        }
     }
 
     public boolean isCryoMace(ItemStack item) {
@@ -146,20 +143,17 @@ public final class CryoMacePlugin extends JavaPlugin {
         Location center = caster.getLocation();
         World world = caster.getWorld();
 
-        // Swirling 6-block snowstorm particles around caster
         world.spawnParticle(Particle.SNOWFLAKE, center.clone().add(0, 1.2, 0), 22, 3.2, 1.4, 3.2, 0.04);
         if (caster.getTicksLived() % 10 == 0) {
             world.playSound(center, Sound.ITEM_ELYTRA_FLYING, 0.25f, 1.8f);
         }
 
-        // Apply powdered-snow freezing effect to all players within 6.0 blocks except caster
         for (Entity nearby : caster.getNearbyEntities(6.0, 6.0, 6.0)) {
             if (!(nearby instanceof Player victim)) continue;
             if (victim.getUniqueId().equals(caster.getUniqueId())) continue;
             if (victim.getGameMode() == GameMode.CREATIVE || victim.getGameMode() == GameMode.SPECTATOR) continue;
             if (victim.getLocation().distanceSquared(center) > 36.0) continue;
 
-            // Increase freezeTicks so vanilla powdered-snow screen vignette, slowness, and frost damage build up
             int nextFreeze = Math.min(victim.getMaxFreezeTicks() + 60, victim.getFreezeTicks() + 6);
             victim.setFreezeTicks(nextFreeze);
         }
@@ -192,7 +186,6 @@ public final class CryoMacePlugin extends JavaPlugin {
         player.setGlowing(false);
     }
 
-    // --- Ability 1 Getters/Setters ---
     public boolean isSnowstormActive(UUID id) {
         Long until = activeSnowstorms.get(id);
         return until != null && System.currentTimeMillis() < until;
@@ -208,7 +201,6 @@ public final class CryoMacePlugin extends JavaPlugin {
         activeSnowstorms.put(player.getUniqueId(), System.currentTimeMillis() + 15_000L);
     }
 
-      // --- Ability 2 Getters/Setters ---
     public boolean isFreezeBuffActive(UUID id) {
         Long until = activeFreezeBuff.get(id);
         return until != null && System.currentTimeMillis() < until;
@@ -231,12 +223,11 @@ public final class CryoMacePlugin extends JavaPlugin {
         freezeAbilityCooldowns.put(caster.getUniqueId(), System.currentTimeMillis() + freezeAbilityCooldownMs);
     }
 
-    // --- Victim 2.5s Freeze State ---
     public void freezeVictim(Player victim, long durationMs) {
         frozenPlayers.put(victim.getUniqueId(), System.currentTimeMillis() + durationMs);
     }
 
-    public boolean isFrozen(UUID id) {
+        public boolean isFrozen(UUID id) {
         Long until = frozenPlayers.get(id);
         if (until == null) return false;
         if (System.currentTimeMillis() >= until) {
@@ -255,7 +246,6 @@ public final class CryoMacePlugin extends JavaPlugin {
         frozenPlayers.remove(id);
     }
 
-    // --- Configurable Cooldowns ---
     public void setSnowstormCooldownMs(long ms) {
         this.snowstormCooldownMs = ms;
         getConfig().set("snowstorm-cooldown-ms", ms);
