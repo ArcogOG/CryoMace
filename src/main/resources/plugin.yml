@@ -1,0 +1,25 @@
+name: CryoMace
+version: 1.0.0
+main: dev.cryo.mace.CryoMacePlugin
+api-version: '26.3'
+authors: [CryoDev]
+description: Custom Cryo Mace weapon with Snowstorm Aura and Absolute Freeze Smash
+
+commands:
+  cryomace:
+    description: Receive the custom Cryo Mace
+    usage: /cryomace
+    permission: cryomace.admin
+  cryocdss:
+    description: Set Snowstorm ability cooldown in MM:SS format
+    usage: /cryocdss <MM:SS>
+    permission: cryomace.admin
+  cryocdam:
+    description: Set Absolute Freeze Smash ability cooldown in MM:SS format
+    usage: /cryocdam <MM:SS>
+    permission: cryomace.admin
+
+permissions:
+  cryomace.admin:
+    description: Allows spawning the Cryo Mace and changing cooldowns
+    default: op
